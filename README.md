@@ -5,11 +5,10 @@ GOLD, SILVR, OILX), sent to a wallet's receive code or to any Sequentia address,
 so they can be used from the web wallet, from a full node or from any Sequentia
 wallet.
 
-Every asset is handed out in the amounts the platforms here deal in rather than
-in samples, so a raise that their fee schedules were written for is fundable
-from this page. Each request pays about the same value: 500,000 of USDX and EURX
-(the test dollar and the test euro), and of each commodity token a round amount
-worth about as much at its market price.
+Each request pays amounts large enough to try the testnet's platforms at their
+real fee schedules, about the same value for every asset: 500,000 of USDX and
+EURX (the test dollar and the test euro), and of each commodity token a round
+amount worth about as much at its market price.
 
 | asset | per request |
 | --- | --- |
