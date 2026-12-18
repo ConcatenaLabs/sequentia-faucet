@@ -188,9 +188,13 @@ npm install
 node server.js
 ```
 
-It listens on `127.0.0.1:9960` and is meant to sit behind the site front door,
-which proxies `/faucet` to it and strips that prefix. Configuration is by
-environment variable:
+It listens on `127.0.0.1:9960` and sits behind one trusted reverse proxy (the
+site front door), which proxies `/faucet` to `/` and strips the prefix while
+forwarding `X-Forwarded-For` (`trust proxy` is set to `1` so `req.ip` is the
+real client and unproxied loopback requests remain distinguishable from
+external traffic). Wallets and `public/index.html` post to `/faucet`, so the
+service serves `/` and expects to be mounted at `/faucet`. `GET /healthz`
+answers `{"ok":true}`. Configuration is by environment variable:
 
 | variable | default | meaning |
 | --- | --- | --- |
@@ -297,6 +301,12 @@ with `FAUCET_DRIP_TEMPLATE=/root/sequentia/sequentia-contracts-faucet/templates/
 and `SEQC_HELPERS=/root/sequentia/sequentia-contracts-faucet/helpers` in the
 faucet's environment. When `drip/Cargo.lock` moves to another commit, check the
 checkout out at that commit too.
+
+`drip/Cargo.toml` pins the `smplx-sdk` and `sequentia-contracts` revisions it
+builds with, and `drip/src/main.rs` pins the template by its hash
+(`TEMPLATE_HASH`). Because a template is immutable, changing the covenant
+produces a new template, instance and address; a reserve moves only by a drip
+or a recovery, never by editing the tool to accept another hash.
 
 | command | does |
 | --- | --- |
@@ -441,6 +451,38 @@ key `create` printed and pinned) and `FAUCET_LEAF_ASSETS`, and restart the
 faucet. The node must run with `-txindex` and `-validateanchor`, as for any
 Arca wallet.
 
+## Development
+
+The page and server have no build step and no database; the claims ledger
+(`ledger.js`), stored outside the checkout, is the only persistent state.
+
+- `server.js`: HTTP routes, input validation, claims enforcement and node RPC sends.
+- `public/index.html`: web UI (posts to `/faucet` and reads `/faucet/amount`).
+- `ledger.js`: append-only claims ledger and in-flight key locking.
+- `receive-code.js`: parses wallet receive codes.
+- `leaves.js`: leaf payouts and upkeep through the `arca` CLI.
+- `btc.js`: testnet4 BTC payouts through the wallet's Bitcoin side (Bark).
+- `drip/`: Rust `faucet-drip` command built with Cargo.
+
+Key invariants to preserve when changing the service:
+
+- **No shell interpolation**: External commands (`sequentia-cli`, `faucet-drip`,
+  `arca`) always run through `execFile`, passing every value as one `argv`
+  element rather than a shell command line. Addresses are checked against strict
+  bech32/blech32 regular expressions before use, and assets are looked up in a
+  fixed allowlist.
+- **Explicit fee asset**: On-chain sends always pass `fee_asset_label` (the
+  asset being sent, or `bitcoin` for tSEQ, which is the node's label for the
+  policy asset). Never rely on a default fee asset.
+- **Structured leaf errors**: Depth refusals from `arca` are matched by
+  structured error code or kind (`depth_limit`, `settle_first`) against the
+  operator's published `server_info.depth_limit`, never by hardcoded limits or
+  error message text.
+- **Public copy**: Avoid em dashes in public copy. Call the network "Sequentia"
+  and the token the "Sequence token (SEQ)" (never "the SEQ chain"). Do not name
+  Arca on the public page; `public/index.html` accepts addresses and receive
+  codes only, and wallets request leaves directly.
+
 ## Testing
 
 ```
@@ -451,8 +493,10 @@ npm test
 runs the request path with `FAUCET_CLI` pointed at `echo` or a stand-in, the
 once-per-wallet rule (`test/once.test.js`: each key, the IP window, a restart,
 a line cut short, two requests in flight, the exemption), the drip
-covenant's path with a stand-in for the tool, and the leaf path with a
-stand-in for `arca` (`test/fake-arca.js`), so no coins move; the drip tool's
+covenant's path with a stand-in for the tool (`test/fake-drip.js`), and the leaf path with a
+stand-in for `arca` (`test/fake-arca.js`), so no coins move; tests send
+`X-Forwarded-For` as the front door does (a request without it is treated as an
+exempt loopback call). The drip tool's
 stand-in refuses a second scan while one is running, as the node does, and
 the `arca` stand-in keeps each coin's depth and refuses as the operator does
 past its depth limit; the leaf wallet's top-up runs against stand-ins for the
