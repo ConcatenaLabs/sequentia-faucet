@@ -94,9 +94,10 @@ const ASSETS = { USDX: '500000', EURX: '500000', GOLD: '125', SILVR: '10000', OI
 // Once per wallet. Every payout is kept in the claims ledger (ledger.js), a
 // file of the faucet's own outside its checkout, under each key the request
 // carried: the wallet's id, the address, the receive request's mailbox, the
-// address on the Bitcoin ark, and the requester's IP. A request any of whose
-// keys was paid the asset before is refused, an IP's only once it was paid the
-// asset for FAUCET_IP_WALLETS different wallets in FAUCET_IP_WINDOW_MS.
+// leaf's owner when a leaf is paid, the address on the Bitcoin ark, and the
+// requester's IP. A request any of whose keys was paid the asset before is
+// refused, an IP's only once it was paid the asset for FAUCET_IP_WALLETS
+// different wallets in FAUCET_IP_WINDOW_MS. An IPv6 address counts as its /64.
 const LEDGER_FILE = process.env.FAUCET_LEDGER || '/root/sequentia/faucet-state/claims.jsonl'
 const IP_WINDOW_MS = Number(process.env.FAUCET_IP_WINDOW_MS || 86400000)
 const IP_WALLETS = Number(process.env.FAUCET_IP_WALLETS || 10)
@@ -180,10 +181,16 @@ function refusal (unit, hit, now = Date.now()) {
   return { reason: 'wallet', error: `This wallet has already received its ${unit} from the faucet. The faucet pays each asset once per wallet. To get more, trade for it in the wallet.` }
 }
 
+// A receive request's mailbox, and the owner key a leaf is paid to. The
+// mailbox of a request may be a new one; the owner is the key the wallet keeps.
+const mailboxKey = mailbox => mailbox ? 'm:' + mailbox : ''
+const destKey = owner => owner ? 'o:' + String(owner).toLowerCase() : ''
+
 // The keys of a request, the wallet's first, so that a refusal names the wallet.
-function keysOf (req, { address, mailbox, ark }) {
+// `extra` holds keys already spelled, for a leaf its owner and its mailbox.
+function keysOf (req, { address, mailbox, ark, extra = [] }) {
   const w = String((req.body && req.body.wallet) || '').trim().toLowerCase()
-  return [w && 'w:' + w, mailbox && 'm:' + mailbox, ark && 'k:' + ark, address && 'a:' + address,
+  return [w && 'w:' + w, ...extra, mailboxKey(mailbox), ark && 'k:' + ark, address && 'a:' + address,
     ipKey(String(req.ip || req.socket.remoteAddress || '').trim())].filter(Boolean)
 }
 
@@ -424,10 +431,10 @@ function payLeaf (req, res) {
   const unit = asset || 'tSEQ'
   let r
   try { r = leaves.decode(text) } catch (e) { return res.status(e.status || 400).json({ error: e.message }) }
-  // The same keys as on-chain: the wallet's id, its mailbox key (the one key
-  // all of a wallet's requests share) and the IP, the IP's window shared with
-  // its on-chain requests.
-  const claim = admit(req, res, unit, keysOf(req, { mailbox: r.mailbox }))
+  // The wallet's id, the leaf's owner, its mailbox and the IP. The owner is
+  // the key the leaf is paid to, so a request with a new mailbox is still the
+  // same wallet. The IP's window is the on-chain one.
+  const claim = admit(req, res, unit, keysOf(req, { extra: [destKey(r.owner), mailboxKey(r.mailbox)] }))
   if (!claim) return
   let paying
   try { paying = leaves.pay(text, r, unit) } catch (e) { claim.release(); return res.status(e.status || 400).json({ error: e.message, ...(e.reason ? { asset: unit, claimed: false, reason: e.reason } : {}) }) }

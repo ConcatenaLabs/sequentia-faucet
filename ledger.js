@@ -4,12 +4,14 @@
 //
 // The faucet pays each asset once per wallet. A request names the wallet by
 // several keys at once (its wallet id, its address, its receive request's
-// mailbox, its address on the Bitcoin ark) and is refused when any of them was
-// paid that asset before. The requester's IP counts too, but only for a window
+// mailbox, a leaf's owner, its address on the Bitcoin ark) and is refused when
+// any of them was paid that asset before. The requester's IP counts too, but only for a window
 // (a day by default) and only once it has been paid an asset for a number of
 // different wallets (ten by default): that slows someone pasting fresh
 // addresses into the page, lets a shared network (a meetup, an office) fund
-// that many wallets, and holds it back for no longer than the window.
+// that many wallets, and holds it back for no longer than the window. An
+// IPv6 address is counted by the 64-bit prefix of its network, and an IPv4
+// address written in the IPv6 mapped form is counted as that IPv4 address.
 //
 // Each payout is one line of JSON, appended and flushed to disk before the
 // faucet answers: { "t": <ms>, "asset": "USDX", "keys": ["w:…", "a:…", "i:…"] }.
@@ -21,18 +23,70 @@
 //   w:<wallet id>   the wallet's id, sha256("sequentia-faucet-wallet/1" ||
 //                   the scriptPubKey of its first receive address), hex
 //   a:<address>     the address paid (a Sequentia address, or a tb1 for BTC)
-//   m:<mailbox>     a receive request's mailbox key, the same in every
-//                   request one wallet makes
+//   m:<mailbox>     a receive request's mailbox key
+//   o:<owner>       a leaf's owner key, the key the leaf is paid to. A wallet
+//                   keeps it; the mailbox of a request may be a new one
 //   k:<ark address> the address on the Bitcoin ark paid
 //   i:<hash>        the requester's IP, hashed, so the file holds no address
 //                   of anyone's network
 // A payout's wallet, for the IP's count, is its first key other than the IP's
-// (the faucet lists them wallet id, mailbox, ark address, address).
+// (the faucet lists them wallet id, leaf owner, mailbox, ark address, address).
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 
-const ipKey = ip => 'i:' + crypto.createHash('sha256').update('sequentia-faucet-ip/1').update(String(ip)).digest('hex').slice(0, 32)
+// The address as it is hashed. An IPv4 address is taken as written, so a key
+// already in the ledger still matches. An IPv6 address is eight groups with
+// the last four, the host's half, zero: every host of one /64 shares a key,
+// in whichever spelling it arrived (compressed, capitals, a zone after %).
+// ::ffff:a.b.c.d, and the same bits written in hex, is the IPv4 address a.b.c.d.
+// Anything that is not an address is taken as written.
+function canonicalIp (ip) {
+  const raw = String(ip).trim()
+  const zone = raw.indexOf('%')
+  const body = zone >= 0 && raw.includes(':') ? raw.slice(0, zone) : raw
+  if (!body.includes(':')) return raw
+  const groups = ipv6Groups(body)
+  if (!groups) return raw
+  // 80 zero bits, then ffff: the mapped form of the IPv4 address in the last 32 bits.
+  if (groups.slice(0, 5).every(n => n === 0) && groups[5] === 0xffff) {
+    return [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join('.')
+  }
+  return groups.slice(0, 4).concat([0, 0, 0, 0]).map(n => n.toString(16)).join(':')
+}
+
+// Eight numbers, one per group, or null. A trailing dotted IPv4 is the last two groups.
+function ipv6Groups (s) {
+  const colon = s.lastIndexOf(':')
+  const last = colon >= 0 ? s.slice(colon + 1) : ''
+  if (last.includes('.')) {
+    const parts = last.split('.')
+    if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return null
+    const n = parts.map(Number)
+    s = s.slice(0, colon + 1) + ((n[0] << 8) | n[1]).toString(16) + ':' + ((n[2] << 8) | n[3]).toString(16)
+  }
+  if (s.includes(':::')) return null
+  const halves = s.split('::')
+  if (halves.length > 2) return null
+  const side = part => {
+    if (part === '') return []
+    const bits = part.split(':')
+    if (bits.some(b => !/^[0-9a-fA-F]{1,4}$/.test(b))) return null
+    return bits.map(b => parseInt(b, 16))
+  }
+  if (halves.length === 1) {
+    const all = side(s)
+    return all && all.length === 8 ? all : null
+  }
+  const left = side(halves[0])
+  const right = side(halves[1])
+  if (!left || !right) return null
+  const fill = 8 - left.length - right.length
+  if (fill < 1) return null
+  return left.concat(Array(fill).fill(0), right)
+}
+
+const ipKey = ip => 'i:' + crypto.createHash('sha256').update('sequentia-faucet-ip/1').update(canonicalIp(ip)).digest('hex').slice(0, 32)
 
 const walletOf = keys => keys.find(k => !k.startsWith('i:')) || null
 
@@ -41,7 +95,7 @@ function open (file, { ipWindowMs = 86400000, ipWallets = 10, log = console } = 
   const dir = path.dirname(file)
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const paid = new Map()   // "<asset>|<key>" -> the time it was last paid, ms
-  const byKey = new Map()  // a wallet's, address's, mailbox's or ark address's key -> the assets paid to it
+  const byKey = new Map()  // a wallet's, address's, mailbox's, leaf owner's or ark address's key -> the assets paid to it
   const byIp = new Map()   // "<asset>|<ip key>" -> Map(wallet -> the time it was last paid there)
   const note = (asset, k, t, wallet) => {
     if (k.startsWith('i:')) {

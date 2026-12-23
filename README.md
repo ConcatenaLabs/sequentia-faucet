@@ -36,7 +36,8 @@ request carried:
 | --- | --- |
 | the wallet's id | `wallet` in the request (below) |
 | the address | the address paid, or a receive code's address |
-| the wallet's mailbox | the receive request's `mailbox`, the same in every request one wallet makes, whether sent as `request` or inside a receive code |
+| the wallet's mailbox | the receive request's `mailbox`, whether sent as `request` or inside a receive code |
+| the leaf's owner | the receive request's `owner`, the key a leaf is paid to |
 | the Bitcoin ark address | a receive code's `ark` part, for BTC |
 | the requester's IP | counted by wallets, for a day only: up to ten different wallets per asset (`FAUCET_IP_WALLETS`, `FAUCET_IP_WINDOW_MS`) |
 
@@ -44,17 +45,22 @@ A request is refused with a `429` when any of its keys but the IP was paid
 that asset before. An IP is refused an asset once it has been paid it for ten
 different wallets in the last day, so a shared network (a meetup, an office)
 funds ten wallets, and a script pasting fresh addresses gets no further; a
-wallet here is the request's wallet id, or its mailbox, ark address or address
-when it sends none. The refusal then says when the next request from that
-network can be paid. Payouts in flight count against the IP too.
+wallet here is the request's wallet id, or, when it sends none, the leaf's
+owner, its mailbox, its Bitcoin ark address or its address. An IPv6 address
+counts as the first 64 bits of its address, the network it belongs to, so a
+host that changes the rest is still that network. An IPv4 address counts as
+written. An IPv6 address that only wraps an IPv4 one (`::ffff:` and then the
+address, in dots or in hex) counts as that IPv4 address. The refusal then says
+when the next request from that network can be paid. Payouts in flight count
+against the IP too.
 
 The ledger is a file outside the checkout,
 read when the faucet starts and written, and flushed to disk, before it
 answers, so a restart or a deploy forgets nothing. A payout is recorded only
 once it succeeded, and while one is being paid, any other request for the same
 asset that shares a key with it is refused, so two requests in flight never
-both pay. The file holds addresses, wallet ids and mailbox keys, which a
-payment to them would show anyway, and each IP only as a hash.
+both pay. The file holds addresses, wallet ids, mailbox keys and leaf owner
+keys, which a payment to them would show anyway, and each IP only as a hash.
 
 A wallet's id is the hex of
 `sha256("sequentia-faucet-wallet/1" || scriptPubKey)`, where `scriptPubKey` is
@@ -113,7 +119,7 @@ in words a person can act on, and in `reason`:
 
 | `reason` | `claimed` | means |
 | --- | --- | --- |
-| `wallet` | true | the wallet's id, mailbox or Bitcoin ark address was paid this asset |
+| `wallet` | true | the wallet's id, a leaf's owner, its mailbox or its Bitcoin ark address was paid this asset |
 | `address` | true | the address was paid this asset |
 | `network` | false | the IP was paid this asset for ten different wallets in the last day; the message says how long until it can ask again, and `next` gives that time |
 | `busy` | false | a payout to one of the same keys is being paid now, or more leaf payouts wait their turn than the faucet queues (`FAUCET_LEAF_MAX_WAITING`) |
@@ -147,8 +153,8 @@ The coin is in the wallet's mailbox once the faucet answers: the wallet's
 `arca mailbox` takes it in at once (so does its next `arca sync`).
 The amount is the one an on-chain request of the asset pays now (for tSEQ the
 tier in force), or the request's own value when it asks for less. The same
-rule applies: once per wallet per asset (its `wallet` id and the request's
-mailbox key, which every request of a wallet carries), and per IP by its count,
+rule applies: once per wallet per asset (its `wallet` id, the request's
+owner key, which the leaf is paid to, and its mailbox key), and per IP by its count,
 and a leaf and an on-chain payout of one asset count together. Refused with a
 `400`: a request that has lapsed or names no lapse, one for another operator
 or another chain, an asset the operator does not serve or the faucet does not

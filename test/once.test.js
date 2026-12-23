@@ -11,6 +11,7 @@ const path = require('node:path')
 const net = require('node:net')
 const { spawn } = require('node:child_process')
 const { mailboxOf } = require('../receive-code')
+const { ipKey } = require('../ledger')
 
 const ROOT = path.join(__dirname, '..')
 const TB1 = n => 'tb1q' + String(n).padStart(4, '0').replace(/[1bio]/g, 'q') + 'q'.repeat(34)
@@ -83,6 +84,59 @@ async function start (t, dir, env = {}) {
   }
 }
 
+test('an IPv6 address is its network of 64 bits, however it is written', () => {
+  const key = ipKey('2001:db8:1:2::1')
+  for (const s of [
+    '2001:db8:1:2::2',
+    '2001:db8:1:2:ffff::abcd',
+    '2001:db8:1:2:ffff:0:0:abcd',
+    '2001:DB8:1:2::1',
+    '2001:0db8:0001:0002:0000:0000:0000:0001',
+    '2001:db8:1:2:0:0:0:1',
+    '2001:db8:1:2::',
+    '2001:db8:1:2::1%eth0',
+    '2001:db8:1:2::1%12',
+    '2001:db8:1:2::1%eth0.10',
+    '2001:db8:1:2::1%ETH0',
+    '  2001:db8:1:2::1  '
+  ]) assert.equal(ipKey(s), key, s)
+  assert.notEqual(ipKey('2001:db8:1:3::1'), key, 'the next network is another key')
+  assert.notEqual(ipKey('2001:db8:2:2::1'), key)
+  // The compressed run is expanded where it stands. A group after the fourth
+  // is the host's half and does not make another network; the fourth group does.
+  assert.equal(ipKey('2001:db8::1'), ipKey('2001:0db8:0:0:0:0:0:1'))
+  assert.equal(ipKey('2001:db8::1'), ipKey('2001:db8:0:0:1::1'))
+  assert.notEqual(ipKey('2001:db8::1'), ipKey('2001:db8:0:1::1'))
+  assert.equal(ipKey('fe80::1%eth0'), ipKey('FE80:0:0:0:abcd::1%lo'))
+  assert.equal(ipKey('::1'), ipKey('::2'))
+  assert.match(key, /^i:[0-9a-f]{32}$/)
+})
+
+test('an IPv4 address is kept as written, and a mapped IPv6 address is that address', () => {
+  const key = ipKey('192.0.2.1')
+  for (const s of [
+    '::ffff:192.0.2.1',
+    '::FFFF:192.0.2.1',
+    '0:0:0:0:0:ffff:192.0.2.1',
+    '::ffff:c000:201',
+    '::ffff:C000:0201',
+    '0000:0000:0000:0000:0000:FFFF:c000:0201',
+    '::ffff:192.0.2.1%eth0',
+    ' ::ffff:192.0.2.1 '
+  ]) assert.equal(ipKey(s), key, s)
+  assert.notEqual(ipKey('192.0.2.2'), key)
+  assert.notEqual(ipKey('::ffff:192.0.2.2'), key)
+  assert.notEqual(ipKey('192.0.2.01'), key, 'an IPv4 address is not rewritten')
+  assert.notEqual(ipKey('192.0.2.1'), ipKey('192.0.2.1%eth0'))
+  assert.notEqual(ipKey('10.0.0.1'), ipKey('10.0.0.2'))
+  assert.equal(ipKey(' 10.0.0.1 '), ipKey('10.0.0.1'))
+  // The old compatible form is not the mapped form: it belongs to the first network.
+  assert.notEqual(ipKey('::192.0.2.1'), key)
+  assert.equal(ipKey('::192.0.2.1'), ipKey('::1'))
+  assert.equal(ipKey('not-an-address'), ipKey('not-an-address'))
+  assert.notEqual(ipKey('not-an-address'), key)
+})
+
 test('a wallet is paid each asset once, whatever address it names', async t => {
   const dir = workdir(t)
   const s = await start(t, dir)
@@ -149,6 +203,23 @@ test('an IP is paid each asset for so many different wallets per window, then to
   assert.equal((await s.post({ wallet: W(33), address: TB1(33), asset: 'OILX' }, { ip })).status, 200, 'the window has passed')
   // An IP's window never makes the wallet's own claim lapse.
   assert.equal((await s.post({ wallet: W(30), address: TB1(36), asset: 'OILX' })).body.reason, 'wallet')
+})
+
+test('hosts of one IPv6 network share its window, and a mapped address shares its IPv4', async t => {
+  const s = await start(t, workdir(t), { FAUCET_IP_WALLETS: '1' })
+  const post = (ip, n) => s.post({ wallet: W(70 + n), address: TB1(70 + n), asset: 'USDX' }, { ip })
+  assert.equal((await post('2001:db8:10:20::1', 0)).status, 200)
+  const host = await post('2001:db8:10:20:ffff::abcd', 1)
+  assert.equal(host.status, 429)
+  assert.equal(host.body.reason, 'network')
+  assert.equal((await post('2001:db8:10:21::1', 2)).status, 200, 'the neighbouring prefix is another network')
+  assert.equal((await post('2001:DB8:10:20::99', 3)).body.reason, 'network')
+  assert.equal((await post('198.51.100.40', 4)).status, 200)
+  const mapped = await post('::ffff:198.51.100.40', 5)
+  assert.equal(mapped.status, 429)
+  assert.equal(mapped.body.reason, 'network')
+  assert.equal((await post('::ffff:c633:6428', 6)).body.reason, 'network', 'the same mapped address in hex')
+  assert.equal((await post('198.51.100.41', 7)).status, 200)
 })
 
 test('by default ten wallets from one network are paid, and the eleventh is told it can ask in a day', async t => {

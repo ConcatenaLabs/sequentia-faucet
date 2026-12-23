@@ -52,10 +52,11 @@ async function start (t, env = {}) {
   const cli = path.join(dir, 'cli')
   fs.writeFileSync(cli, '#!/bin/sh\necho 20000000\n', { mode: 0o755 })
   const state = path.join(dir, 'arca-state')
+  const ledger = path.join(dir, 'claims.jsonl')
   const port = await freePort()
   const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     env: {
-      ...base(), FAUCET_PORT: String(port), FAUCET_CLI: cli, FAUCET_DATADIR: '/nowhere', FAUCET_LEDGER: path.join(dir, 'claims.jsonl'),
+      ...base(), FAUCET_PORT: String(port), FAUCET_CLI: cli, FAUCET_DATADIR: '/nowhere', FAUCET_LEDGER: ledger,
       FAUCET_LEAF_ARCA: path.join(__dirname, 'fake-arca.js'), FAUCET_LEAF_DATADIR: path.join(dir, 'leaves'),
       FAUCET_LEAF_OPERATOR: OPERATOR, FAUCET_LEAF_ASSETS: `tSEQ=${X},USDX=${Y},EURX=${Z}`,
       FAKE_ARCA_STATE: state, FAKE_ARCA_OPERATOR: OPERATOR, FAKE_ARCA_MEDIAN: String(MEDIAN), ...env
@@ -80,6 +81,7 @@ async function start (t, env = {}) {
   const s = {
     log: () => log,
     commands,
+    ledger,
     stateFile: state,
     get: async p => (await fetch(url + p)).json(),
     post: async (body, ip) => {
@@ -149,6 +151,42 @@ test('the same limits as on-chain payouts: once per wallet, and per IP its count
   r = await s.post({ wallet: w, address: 'tb1q' + 'p'.repeat(38) }, '10.0.1.6')
   assert.equal(r.status, 429)
   assert.equal(r.body.reason, 'wallet')
+})
+
+test('a leaf is paid once per owner, whichever mailbox the request carries', async t => {
+  const s = await start(t)
+  const owner = 'ab'.repeat(32)
+  const mailbox = '11'.repeat(32)
+  const sends = () => s.commands().filter(c => c[0] === 'send').length
+  const paid = await s.post({ request: request({ owner, mailbox }) }, '10.4.0.1')
+  assert.equal(paid.status, 200, JSON.stringify(paid.body))
+  const lines = fs.readFileSync(s.ledger, 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  const kept = lines.find(l => l.asset === 'tSEQ' && l.keys.includes('o:' + owner))
+  assert.ok(kept, 'the owner is recorded with the claim')
+  assert.ok(kept.keys.includes('m:' + mailbox), 'and the mailbox beside it')
+  const sent = sends()
+  // A new mailbox, a new wallet id and another network: still this owner.
+  const again = await s.post({ wallet: '20'.repeat(32), request: request({ owner, mailbox: '22'.repeat(32) }) }, '10.4.0.2')
+  assert.equal(again.status, 429)
+  assert.equal(again.body.reason, 'wallet')
+  assert.equal(again.body.claimed, true)
+  assert.match(again.body.error, /already received its tSEQ/)
+  assert.equal(sends(), sent, 'a refused owner is not paid')
+  // Another owner is another wallet.
+  const other = await s.post({ request: request({ owner: 'cd'.repeat(32), mailbox: '33'.repeat(32) }) }, '10.4.0.3')
+  assert.equal(other.status, 200, JSON.stringify(other.body))
+  // Another asset is its own claim. The stand-in holds tSEQ only until a USDX coin is put in.
+  const held = JSON.parse(fs.readFileSync(s.stateFile, 'utf8'))
+  held.coins.push({ leaf_id: 'd'.repeat(64), asset: Y, value: '100000000000000', hops: 0, state: 'live', kind: 'board' })
+  fs.writeFileSync(s.stateFile + '.edit', JSON.stringify(held))
+  fs.renameSync(s.stateFile + '.edit', s.stateFile)
+  const usdx = await s.post({ request: request({ owner, mailbox: '44'.repeat(32) }), asset: 'USDX' }, '10.4.0.4')
+  assert.equal(usdx.status, 200, JSON.stringify(usdx.body))
+  assert.equal(usdx.body.asset, 'USDX')
+  const usdxAgain = await s.post({ request: request({ owner, mailbox: '55'.repeat(32) }), asset: 'USDX' }, '10.4.0.5')
+  assert.equal(usdxAgain.status, 429)
+  assert.equal(usdxAgain.body.reason, 'wallet')
+  assert.equal(usdxAgain.body.claimed, true)
 })
 
 test('refused: a lapsed request, an unserved asset, another operator or chain, and malformed requests', async t => {
