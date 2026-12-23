@@ -42,8 +42,9 @@ module.exports = { readReceiveCode, addressOf }
 
 // ---- a receive request's mailbox ---------------------------------------------
 //
-// Every receive request one wallet makes names the same mailbox key (the
-// wallet's own), so the faucet keys a wallet's leaf payouts by it. A request
+// A receive request names both the wallet's owner key and a mailbox key; the
+// faucet keys a wallet's leaf payouts by both so rotating mailboxes cannot
+// bypass per-wallet limits. A request
 // comes in the library's spelling (`<word>:<hex of its JSON>`) or, inside a
 // receive code, in the web wallet's short form (`sqr1…`, bech32m, written by
 // `pay-code.js` `compactRequest`: version, flags, operator and genesis
