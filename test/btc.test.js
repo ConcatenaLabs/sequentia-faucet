@@ -10,7 +10,7 @@ const path = require('node:path')
 const net = require('node:net')
 const { spawn } = require('node:child_process')
 const { readReceiveCode, addressOf } = require('../receive-code')
-const { tierFor, btc, spendableOf } = require('../btc')
+const { tierFor, btc, spendableOf, parseSendResult, OFFBOARD_NOTE } = require('../btc')
 
 const ROOT = path.join(__dirname, '..')
 const ADDR = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'
@@ -115,9 +115,87 @@ test('BTC to a plain tb1 address is paid on chain; anything else is refused', as
   assert.equal(r.status, 200, JSON.stringify(r.body))
   assert.equal(r.body.ark, false)
   assert.equal(r.body.txid, 'c'.repeat(64))
+  assert.equal(r.body.offboard, true)
+  assert.equal(r.body.pending, false)
   const blinded = await s.post({ address: 'tsqb1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq', asset: 'BTC' }, '10.0.0.4')
   assert.equal(blinded.status, 400)
   assert.equal(blinded.body.error, 'BTC is paid to a receive code or to a tb1 address.')
+})
+
+test('parseSendResult reads broadcast txid, offboard identifiers, and pending offboard status', () => {
+  const tx = 'd'.repeat(64)
+  assert.deepEqual(parseSendResult({ amount_sat: 100000 }, { ark: true }), { ark: true, txid: null })
+  assert.deepEqual(parseSendResult({ txid: tx }, { ark: false }), { ark: false, txid: tx, offboard: true, pending: false })
+  assert.deepEqual(parseSendResult({ offboard_txid: tx }, { ark: false }), { ark: false, txid: tx, offboard: true, pending: false })
+  assert.deepEqual(parseSendResult({ onchain: { txid: tx } }, { ark: false }), { ark: false, txid: tx, offboard: true, pending: false })
+  assert.deepEqual(parseSendResult({ offboard: { txid: tx, movement_id: 7 } }, { ark: false }), {
+    ark: false, txid: tx, movement_id: '7', offboard: true, pending: false
+  })
+  assert.deepEqual(parseSendResult({ movement_id: 0 }, { ark: false }), {
+    ark: false, txid: null, movement_id: '0', offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+  assert.deepEqual(parseSendResult({ movement: { id: 42 }, round_state_id: 9 }, { ark: false }), {
+    ark: false, txid: null, movement_id: '42', round_id: '9', offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+  assert.deepEqual(parseSendResult({ offboard_id: 'ob-1' }, { ark: false }), {
+    ark: false, txid: null, offboard_id: 'ob-1', offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+  assert.deepEqual(parseSendResult(null, { ark: false }), {
+    ark: false, txid: null, offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+  assert.deepEqual(parseSendResult([1, 2], { ark: false }), {
+    ark: false, txid: null, offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+  assert.deepEqual(parseSendResult({ offboard: true, txid: '   ' }, { ark: false }), {
+    ark: false, txid: null, offboard: true, pending: true, note: OFFBOARD_NOTE
+  })
+})
+
+test('BTC to a plain tb1 address queued for the next round returns offboard metadata and note', async t => {
+  const s = await start(t, { FAKE_BARK_SEND_JSON: JSON.stringify({ movement_id: 42, round_id: 'r-9' }) })
+  const r = await s.post({ address: ADDR, asset: 'BTC' }, '10.0.0.11')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.deepEqual(r.body, {
+    amount: '0.001',
+    asset: 'BTC',
+    ark: false,
+    txid: null,
+    offboard: true,
+    pending: true,
+    movement_id: '42',
+    round_id: 'r-9',
+    note: OFFBOARD_NOTE
+  })
+})
+
+test('BTC to a plain tb1 address with offboard_txid returns it as txid', async t => {
+  const tx = 'e'.repeat(64)
+  const s = await start(t, { FAKE_BARK_SEND_JSON: JSON.stringify({ offboard_txid: tx }) })
+  const r = await s.post({ address: ADDR, asset: 'BTC' }, '10.0.0.12')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.deepEqual(r.body, {
+    amount: '0.001',
+    asset: 'BTC',
+    ark: false,
+    txid: tx,
+    offboard: true,
+    pending: false
+  })
+})
+
+test('BTC to a plain tb1 address when Bark prints nothing still explains the pending offboard', async t => {
+  const s = await start(t, { FAKE_BARK_SEND_JSON: '' })
+  const r = await s.post({ address: ADDR, asset: 'BTC' }, '10.0.0.13')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.deepEqual(r.body, {
+    amount: '0.001',
+    asset: 'BTC',
+    ark: false,
+    txid: null,
+    offboard: true,
+    pending: true,
+    note: OFFBOARD_NOTE
+  })
 })
 
 test('a send that finds Bark\'s wallet held by another process is tried again', async t => {

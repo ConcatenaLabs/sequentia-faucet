@@ -382,7 +382,14 @@ function payBtc (req, res, address, ark, mailbox) {
   try { paying = btc.pay({ address, ark }) } catch (e) { claim.release(); return res.status(e.status || 502).json({ error: e.message }) }
   paying.then(p => {
     claim.commit()
-    res.json({ amount: p.amount, asset: 'BTC', ark: p.ark, txid: p.txid })
+    const body = { amount: p.amount, asset: 'BTC', ark: p.ark, txid: p.txid }
+    if (p.offboard) body.offboard = true
+    if (p.pending !== undefined) body.pending = p.pending
+    if (p.movement_id) body.movement_id = p.movement_id
+    if (p.round_id) body.round_id = p.round_id
+    if (p.offboard_id) body.offboard_id = p.offboard_id
+    if (p.note) body.note = p.note
+    res.json(body)
   }, e => { claim.release(); res.status(e.status || 502).json({ error: e.message }) })
 }
 

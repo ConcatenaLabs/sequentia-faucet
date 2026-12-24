@@ -136,13 +136,14 @@ drip in the mempool; it gets the same `429` (`reason: "interval"`), not an error
 ### Asking for a leaf
 
 A wallet on an Arca operator can be funded without any coin on the chain: in
-place of `address` it sends the receive request it hands out (the `arca:…`
-text of `arca receive`, with its lapse), and the faucet pays the asset into it
-as a leaf, out of round, from a wallet of its own on the operator (see "Paying
-leaves" below):
+place of `address` it sends the receive request it hands out (a `request:…`
+text whose hex-encoded JSON carries `"kind": "request"` and its lapse; the
+legacy `arca:…` form with `"arca_request": 1` is still accepted), and the
+faucet pays the asset into it as a leaf, out of round, from a wallet of its own
+on the operator (see "Paying leaves" below):
 
 ```json
-{ "request": "arca:7b22617263615f72657175657374223a31…", "asset": "USDX" }
+{ "request": "request:7b226b696e64223a2272657175657374222c…", "asset": "USDX" }
 ```
 
 ```json
@@ -169,10 +170,38 @@ address.
 `{ "address": "<receive code or tb1 address>", "asset": "BTC" }` pays testnet4
 bitcoin from the Bitcoin side of the faucet's own `arca` wallet (Bark's wallet
 for the Bitcoin ark, `btc.js`). A receive code with an `ark` part is paid
-there, which is where the web wallet holds BTC, and it arrives in seconds; a
-plain `tb1` address is paid on chain. The response is
-`{ "amount": "0.001", "asset": "BTC", "ark": true, "txid": null }` (`txid` set
-for an on-chain payment). The amount follows what the wallet can send now:
+there, which is where the web wallet holds BTC, and it arrives in seconds:
+
+```json
+{ "amount": "0.001", "asset": "BTC", "ark": true, "txid": null }
+```
+
+A plain `tb1` address is paid on chain as an offboard. When Bark broadcasts the
+offboard immediately, `txid` is set and `pending` is `false`:
+
+```json
+{ "amount": "0.001", "asset": "BTC", "ark": false, "txid": "<txid>", "offboard": true, "pending": false }
+```
+
+When Bark queues the offboard for the next Bitcoin round, `txid` is `null`,
+`pending` is `true`, `note` explains that the payment goes out with the next
+Bitcoin round (usually within minutes), and any identifier Bark returns
+(`movement_id`, `round_id`, or `offboard_id`) is included:
+
+```json
+{
+  "amount": "0.001",
+  "asset": "BTC",
+  "ark": false,
+  "txid": null,
+  "offboard": true,
+  "pending": true,
+  "movement_id": "<id>",
+  "note": "On-chain BTC payment is queued for the next Bitcoin round and usually goes out within minutes."
+}
+```
+
+The amount follows what the wallet can send now:
 
 | BTC the faucet can send | BTC per request |
 | --- | --- |
