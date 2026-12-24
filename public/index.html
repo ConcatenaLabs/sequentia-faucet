@@ -4,8 +4,8 @@
 <link rel="icon" href="/explorer/img/icons/SequentiaTestnet-menu-logo.svg">
 <style>
   :root{color-scheme:dark}
-  body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f1216;color:#e8eaed;display:flex;min-height:100vh;align-items:center;justify-content:center}
-  .wrap{max-width:720px;padding:48px 24px;width:100%}
+  body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f1216;color:#e8eaed;display:flex;flex-direction:column;min-height:100vh}
+  .wrap{box-sizing:border-box;max-width:720px;margin:auto;padding:48px 24px;width:100%}
   .brand{display:flex;align-items:center;gap:14px;margin:0 0 8px}
   .brand img{height:52px;width:52px}
   h1{font-size:30px;margin:0} h1 .t{color:#f5b301}
@@ -33,7 +33,43 @@
   @keyframes r{to{transform:rotate(360deg)}}
   footer{margin-top:32px;border-top:1px solid #262b33;padding-top:20px;color:#6b7280;font-size:13px}
   footer a{color:#f5b301;text-decoration:none} footer a:hover{text-decoration:underline}
-</style></head><body><div class="wrap">
+  .seq-topbar{position:sticky;top:0;z-index:40;width:100%;background:rgba(12,15,20,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid #232a36;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-sizing:border-box}
+  .seq-topbar *,.seq-topbar *::before,.seq-topbar *::after{box-sizing:border-box}
+  .seq-topbar-in{max-width:1180px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+  .seq-topbar-brand{display:inline-flex;align-items:center;gap:11px;text-decoration:none;color:#eef1f5;font-size:20px;font-weight:700;letter-spacing:-.01em;line-height:1.15;flex-shrink:0;white-space:nowrap}
+  .seq-topbar-brand:hover{text-decoration:none;color:#eef1f5}
+  .seq-topbar-brand img{width:32px;height:32px;display:block;flex-shrink:0}
+  .seq-topbar-accent{color:#f5b301}
+  .seq-topbar-nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
+  .seq-topbar-link{color:#9aa4b2;font-size:14px;font-weight:500;line-height:1.3;padding:6px 11px;border-radius:999px;border:1px solid transparent;text-decoration:none;white-space:nowrap;transition:background .14s,color .14s,border-color .14s}
+  .seq-topbar-link:hover{color:#eef1f5;background:rgba(255,255,255,.05);text-decoration:none}
+  .seq-topbar-link[aria-current="page"]{color:#f5b301;background:rgba(245,179,1,.11);border-color:rgba(245,179,1,.35);font-weight:600}
+  .seq-topbar-link[aria-current="page"]:hover{color:#f5b301;background:rgba(245,179,1,.16)}
+  .seq-topbar-right{position:relative;display:flex;align-items:center;gap:10px;margin-left:auto}
+  @media (max-width:720px){
+    .seq-topbar-in{padding:10px 16px;gap:10px}
+    .seq-topbar-nav{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;gap:4px;padding-top:8px;border-top:1px solid #232a36;scrollbar-width:none}
+    .seq-topbar-nav::-webkit-scrollbar{display:none}
+    .seq-topbar-link{padding:5px 10px;font-size:13px}
+    .wrap{padding:28px 16px}
+  }
+</style></head><body>
+<header class="seq-topbar">
+  <div class="seq-topbar-in">
+    <a class="seq-topbar-brand" href="/">
+      <img src="/explorer/img/icons/SequentiaTestnet-menu-logo.svg" alt="Sequentia" width="32" height="32">
+      <span>Sequentia <span class="seq-topbar-accent">Faucet</span></span>
+    </a>
+    <nav class="seq-topbar-nav" aria-label="Sequentia ecosystem">
+      <a class="seq-topbar-link" href="/wallet/">Wallet</a>
+      <a class="seq-topbar-link" href="/dex/">SeqDEX</a>
+      <a class="seq-topbar-link" href="/pools/">Pools</a>
+      <a class="seq-topbar-link" href="/explorer/">Explorer</a>
+      <a class="seq-topbar-link" href="/faucet" aria-current="page">Faucet</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
   <div class="brand">
     <a href="/"><img src="/explorer/img/icons/SequentiaTestnet-menu-logo.svg" alt="Sequentia"></a>
     <h1>Sequentia <span class="t">faucet</span></h1>
