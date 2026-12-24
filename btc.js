@@ -43,6 +43,57 @@ function spendableOf (b) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
 }
 
+const OFFBOARD_NOTE = 'On-chain BTC payment is queued for the next Bitcoin round and usually goes out within minutes.'
+
+function strId (v) {
+  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return String(v)
+  if (typeof v === 'string') { const s = v.trim(); if (s) return s }
+  return null
+}
+
+// Reads what Bark's `send` answered: the broadcast txid when it has one, else
+// whatever identifier Bark knows (movement, round, or offboard id) for an
+// on-chain offboard waiting for the next Bitcoin round.
+function parseSendResult (out, { ark } = {}) {
+  const o = out && typeof out === 'object' ? out : null
+  const onchain = o && o.onchain && typeof o.onchain === 'object' ? o.onchain : null
+  const offboard = o && o.offboard && typeof o.offboard === 'object' ? o.offboard : null
+  const movement = o && o.movement && typeof o.movement === 'object' ? o.movement : null
+  const round = o && o.round && typeof o.round === 'object' ? o.round : null
+  const txid = (o && (
+    strId(o.txid) ||
+    strId(o.offboard_txid) ||
+    (onchain && strId(onchain.txid)) ||
+    (offboard && (strId(offboard.txid) || strId(offboard.offboard_txid)))
+  )) || null
+  const movementId = (o && (
+    strId(o.movement_id) ||
+    (movement && strId(movement.id)) ||
+    (offboard && strId(offboard.movement_id))
+  )) || null
+  const roundId = (o && (
+    strId(o.round_id) ||
+    strId(o.round_state_id) ||
+    (round && strId(round.id)) ||
+    (offboard && (strId(offboard.round_id) || strId(offboard.round_state_id)))
+  )) || null
+  const offboardId = (o && (
+    strId(o.offboard_id) ||
+    (offboard && strId(offboard.id))
+  )) || null
+  const isArk = !!ark
+  const res = { ark: isArk, txid }
+  if (movementId) res.movement_id = movementId
+  if (roundId) res.round_id = roundId
+  if (offboardId) res.offboard_id = offboardId
+  if (!isArk) {
+    res.offboard = true
+    res.pending = !txid
+    if (!txid) res.note = OFFBOARD_NOTE
+  }
+  return res
+}
+
 function init ({ arca, datadir, refreshMs = 60000, lockRetries = 5, lockWaitMs = 3000, log = console }) {
   const once = (args, timeout) => new Promise(resolve => {
     execFile(arca, ['--datadir', datadir, 'bitcoin', '--quiet', ...args], { timeout, maxBuffer: 1 << 22 }, (err, stdout, stderr) => {
@@ -109,9 +160,20 @@ function init ({ arca, datadir, refreshMs = 60000, lockRetries = 5, lockWaitMs =
           throw refuse(502, m)
         }
         state.sats = Math.max(0, state.sats - sats)
-        log.log(`btc: paid ${sats} sats ${ark ? 'on the Bitcoin ark' : 'on chain'}`)
-        const txid = r.out && (r.out.txid || (r.out.onchain && r.out.onchain.txid))
-        return { amount: btc(sats), sats, ark: !!ark, txid: txid || null }
+        const parsed = parseSendResult(r.out, { ark })
+        if (ark) {
+          log.log(`btc: paid ${sats} sats on the Bitcoin ark`)
+        } else if (parsed.txid) {
+          log.log(`btc: paid ${sats} sats on chain (txid ${parsed.txid})`)
+        } else {
+          const refs = [
+            parsed.movement_id && `movement_id ${parsed.movement_id}`,
+            parsed.round_id && `round_id ${parsed.round_id}`,
+            parsed.offboard_id && `offboard_id ${parsed.offboard_id}`,
+          ].filter(Boolean)
+          log.log(`btc: queued ${sats} sats on-chain offboard for the next Bitcoin round${refs.length ? ` (${refs.join(', ')})` : ''}`)
+        }
+        return { amount: btc(sats), sats, ...parsed }
       } finally { busy = false }
     })
   }
@@ -119,4 +181,4 @@ function init ({ arca, datadir, refreshMs = 60000, lockRetries = 5, lockWaitMs =
   return { start, refresh, amount, pay, state }
 }
 
-module.exports = { init, tierFor, btc, spendableOf, TIERS }
+module.exports = { init, tierFor, btc, spendableOf, parseSendResult, OFFBOARD_NOTE, TIERS }

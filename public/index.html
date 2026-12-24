@@ -9,6 +9,7 @@
   .wrap{box-sizing:border-box;max-width:768px;margin:auto;padding:48px 24px;width:100%}
   h1{font-size:30px;margin:0 0 8px} h1 .t{color:#f5b301}
   .sub{color:#9aa0a6;margin:0 0 28px}
+  .sub a,.hint a{color:#f5b301;text-decoration:none} .sub a:hover,.hint a:hover{text-decoration:underline}
   .panel{background:#171b21;border:1px solid #262b33;border-radius:12px;padding:22px}
   label{display:block;font-size:13px;color:#9aa0a6;margin:0 0 6px}
   input[type=text]{width:100%;box-sizing:border-box;background:#0f1216;border:1px solid #262b33;border-radius:8px;color:#e8eaed;font:14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;padding:11px 12px;outline:none}
@@ -28,6 +29,7 @@
   .msg.err{border-color:#5a2626;color:#f0a1a1}
   .msg.busy{color:#9aa0a6}
   .msg a{color:#f5b301;text-decoration:none} .msg a:hover{text-decoration:underline}
+  .msg code{color:#e8eaed;font-size:13px}
   .spin{display:inline-block;width:12px;height:12px;border:2px solid #6b7280;border-top-color:#f5b301;border-radius:50%;margin-right:8px;vertical-align:-1px;animation:r .8s linear infinite}
   @keyframes r{to{transform:rotate(360deg)}}
   footer{margin-top:32px;border-top:1px solid #262b33;padding-top:20px;color:#6b7280;font-size:13px}
@@ -69,12 +71,12 @@
 </header>
 <div class="wrap">
   <h1>Testnet <span class="t">Faucet</span></h1>
-  <p class="sub">Free testnet coins for the web wallet, Sequentia Core or any Sequentia testnet address.</p>
+  <p class="sub">Free testnet coins for the <a href="/wallet/">web wallet</a>, Ambra mobile, the browser extension, Sequentia Core or any Sequentia testnet address.</p>
 
   <div class="panel">
     <label for="addr">Your receive code or address</label>
     <input type="text" id="addr" placeholder="BITCOIN:TB1&hellip; or tb1&hellip;" spellcheck="false" autocomplete="off">
-    <p class="hint">In the web wallet: <b>Receive &rarr; Copy receive code</b>. In Sequentia Core: <b>Receive &rarr; Create new address</b>. From a node: <code>sequentia-cli getnewaddress</code>. No wallet yet? <a href="/wallet/" style="color:#f5b301;text-decoration:none">Open the web wallet</a>; it has this faucet built in.</p>
+    <p class="hint">In the <a href="/wallet/">web wallet</a>, Ambra mobile or the browser extension: <b>Receive &rarr; Copy receive code</b> (or use the wallet's built-in faucet). In Sequentia Core: <b>Receive &rarr; Create new receiving address</b>. From a full node: <code>sequentia-cli getnewaddress</code>.</p>
 
     <div class="assets" id="assets">
       <button data-asset=""><b>tSEQ</b><small id="tseqAmount">Sequence token</small></button>
@@ -134,7 +136,35 @@ function readReceiveCode(text){
 }
 
 function msg(cls,html){const d=document.createElement('div');d.className='msg '+cls;d.innerHTML=html;$('log').prepend(d);return d;}
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+function formatPayoutMessage(j){
+  const data=j&&typeof j==='object'?j:{};
+  const btcAsset=data.asset==='BTC';
+  const amt=btcAsset?String(data.amount??''):Number(data.amount).toLocaleString('en-US');
+  const sent='Sent '+esc(amt)+' '+esc(data.asset||'')+'. ';
+  const txid=typeof data.txid==='string'&&data.txid.trim()?data.txid.trim():'';
+  const hexTx=/^[0-9a-f]{64}$/i.test(txid);
+  if(btcAsset&&data.ark) return sent+'It is in your wallet in seconds.';
+  if(btcAsset&&!txid){
+    const refs=[];
+    if(data.movement_id!=null&&String(data.movement_id).trim()) refs.push('Movement <code>'+esc(String(data.movement_id).trim())+'</code>');
+    if(data.round_id!=null&&String(data.round_id).trim()) refs.push('Round <code>'+esc(String(data.round_id).trim())+'</code>');
+    if(!refs.length&&data.offboard_id!=null&&String(data.offboard_id).trim()) refs.push('Reference <code>'+esc(String(data.offboard_id).trim())+'</code>');
+    const refText=refs.length?refs.join(' &middot; ')+'. ':'';
+    const note=typeof data.note==='string'&&data.note.trim()?esc(data.note.trim()):'On-chain BTC payment is queued for the next Bitcoin round and usually goes out within minutes.';
+    return 'BTC payment queued ('+esc(amt)+' BTC). '+refText+note;
+  }
+  if(btcAsset){
+    const link=hexTx?'<a href="https://mempool.space/testnet4/tx/'+encodeURIComponent(txid)+'" target="_blank" rel="noopener noreferrer">'+esc(txid.slice(0,16))+'&hellip;</a> ':'<code>'+esc(txid.slice(0,16))+'&hellip;</code> ';
+    return sent+link+'It arrives after a Bitcoin block.';
+  }
+  if(txid){
+    const link=hexTx?'<a href="/explorer/tx/'+encodeURIComponent(txid)+'" target="_blank" rel="noopener noreferrer">'+esc(txid.slice(0,16))+'&hellip;</a> ':'<code>'+esc(txid.slice(0,16))+'&hellip;</code> ';
+    return sent+link+'It arrives after the next block, in about a minute.';
+  }
+  return sent+'It is in your wallet in seconds.';
+}
 
 // The text as given when it is a receive code (the faucet reads the part it
 // pays), else a plain address.
@@ -156,12 +186,7 @@ async function requestOne(asset,addr){
     let j; try{j=await r.json();}catch(e){j={};}
     if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
     busy.className='msg ok';
-    const sent='Sent '+esc(j.asset==='BTC'?j.amount:Number(j.amount).toLocaleString('en-US'))+' '+esc(j.asset)+'. ';
-    if(j.asset==='BTC'&&j.ark) busy.innerHTML=sent+'It is in your wallet in seconds.';
-    else if(j.asset==='BTC'&&!j.txid) busy.innerHTML=sent+'It arrives after a Bitcoin block.';
-    else if(j.asset==='BTC') busy.innerHTML=sent+'<a href="https://mempool.space/testnet4/tx/'+esc(j.txid)+'" target="_blank" rel="noopener">'+esc(String(j.txid).slice(0,16))+'&hellip;</a> It arrives after a Bitcoin block.';
-    else if(j.txid) busy.innerHTML=sent+'<a href="/explorer/tx/'+esc(j.txid)+'" target="_blank" rel="noopener">'+esc(String(j.txid).slice(0,16))+'&hellip;</a> It arrives after the next block, in about a minute.';
-    else busy.innerHTML=sent+'It is in your wallet in seconds.';
+    busy.innerHTML=formatPayoutMessage(j);
   }catch(e){
     busy.className='msg err';
     busy.textContent=label+': '+(e&&e.message?e.message:e);

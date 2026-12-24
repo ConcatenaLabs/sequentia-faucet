@@ -89,7 +89,11 @@ if (command === 'bitcoin') {
     }
     state.bark -= sats
     save()
-    out(dest.startsWith('tark1') ? { amount_sat: sats } : { txid: 'c'.repeat(64) })
+    if (process.env.FAKE_BARK_SEND_JSON !== undefined) {
+      if (process.env.FAKE_BARK_SEND_JSON) process.stdout.write(process.env.FAKE_BARK_SEND_JSON + '\n')
+    } else {
+      out(dest.startsWith('tark1') ? { amount_sat: sats } : { txid: 'c'.repeat(64) })
+    }
   } else { process.stderr.write('unknown bitcoin command ' + sub + '\n'); process.exit(2) }
 } else if (command === 'info') {
   // What the operator can fund of X for refreshes now: FAKE_ARCA_FUNDABLE, or
